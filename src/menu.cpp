@@ -15,8 +15,8 @@ enum Key { K_NONE, K_TOGGLE, K_UP, K_DOWN, K_LEFT, K_RIGHT, K_OK, K_BACK };
 HMODULE g_self;
 HWND g_game, g_window;
 bool g_open = false;
-int g_page = 0;            // 0 main, 1 suits, 2 resources, 3 models, 4 powers, 5 extras, 6 world, 7 characters, 8 dev tools
-int g_row[9] = {};
+int g_page = 0;            // 0 main, 1 suits, 2 resources, 3 models, 4 powers, 5 extras, 6 world, 7 characters, 8 dev tools, 9 achievements
+int g_row[10] = {};
 
 enum Id { GOD, WEBS, ONEHIT, EXTRAS, FLY, FREE, TP_WAY, TP_GOAL, SAVE, GOTO, SUITS, RESOURCES, MODELS, POWERS, WORLD, CHARACTERS, DEV };
 struct Entry { Id id; const wchar_t* label; const wchar_t* section; };
@@ -61,9 +61,9 @@ const wchar_t* const kWorld[] = {L"City", L"Harlem", L"Symbiote nests", L"Sandma
                                  L"Broken places", L"Time of day", L"Put the world back"};
 const int kWorldRows = game::WORLD_TIME + 2;
 
-enum Dev { INFO, SPOT_SAVE, SPOT_GO, WEAKEN, REMEMBER, DEV_ROWS };
+enum Dev { INFO, SPOT_SAVE, SPOT_GO, WEAKEN, ACHIEVE, REMEMBER, DEV_ROWS };
 const wchar_t* const kDev[] = {L"Show info on screen", L"Save this spot", L"Go to saved spot",
-                               L"Weaken nearby enemies", L"Remember my toggles"};
+                               L"Weaken nearby enemies", L"Achievements and trophies", L"Remember my toggles"};
 
 // toggles that can come back the next time the game starts
 struct Kept { const char* key; bool (*on)(); void (*set)(bool); };
@@ -180,10 +180,11 @@ void Act(Key k) {
         return;
     }
     if (!g_open) return;
-    int rows = g_page == 0 ? kMainRows : g_page == 1 ? SuitRows() : g_page == 2 ? kResourceRows : g_page == 4 ? kPowerRows : g_page == 5 ? (int)EXTRA_ROWS : g_page == 6 ? kWorldRows : g_page == 7 ? game::CharacterCount() : g_page == 8 ? (int)DEV_ROWS : ModelRows();
+    int rows = g_page == 0 ? kMainRows : g_page == 1 ? SuitRows() : g_page == 2 ? kResourceRows : g_page == 4 ? kPowerRows : g_page == 5 ? (int)EXTRA_ROWS : g_page == 6 ? kWorldRows : g_page == 7 ? game::CharacterCount() : g_page == 8 ? (int)DEV_ROWS : g_page == 9 ? 3 : ModelRows();
     int& row = g_row[g_page];
     if (k == K_BACK) {
-        if (g_page != 0) g_page = 0;
+        if (g_page == 9) g_page = 8;
+        else if (g_page != 0) g_page = 0;
         else { g_open = false; input::Block(false); }
         g_confirmAll = false;
         return;
@@ -267,9 +268,24 @@ void Act(Key k) {
             case SPOT_SAVE: game::SaveSpot(); break;
             case SPOT_GO: game::GoToSpot(); break;
             case WEAKEN: game::WeakenNearby(); break;
+            case ACHIEVE: g_page = 9; g_row[9] = 0; return;
             case REMEMBER: g_remember = !g_remember; break;
         }
         SaveSettings();
+        return;
+    }
+    if (g_page == 9) {
+        // can't be taken back, so the same row has to be picked twice
+        static ULONGLONG armed = 0;
+        static int armedRow = -1;
+        if (armedRow == row && GetTickCount64() - armed < 5000) {
+            armedRow = -1;
+            game::UnlockAchievements(row + 1);
+        } else {
+            armedRow = row;
+            armed = GetTickCount64();
+            menu::Toast(row == 0 ? "Press again to unlock on Steam" : "You can be BANNED for this. Press again to go on");
+        }
         return;
     }
     if (g_page == 6) {
@@ -467,7 +483,7 @@ void Draw(Surface& s) {
 
     if (g_open) {
         float width = g_page == 1 ? 640.0f : 340.0f;
-        Panel(g, width, g_page == 0 ? L"TRAINER" : g_page == 1 ? L"SUITS" : g_page == 2 ? L"RESOURCES" : g_page == 4 ? L"POWERS" : g_page == 5 ? L"EXTRAS" : g_page == 6 ? L"WORLD" : g_page == 7 ? L"PLAY AS" : g_page == 8 ? L"DEV TOOLS" : L"MODELS");
+        Panel(g, width, g_page == 0 ? L"TRAINER" : g_page == 1 ? L"SUITS" : g_page == 2 ? L"RESOURCES" : g_page == 4 ? L"POWERS" : g_page == 5 ? L"EXTRAS" : g_page == 6 ? L"WORLD" : g_page == 7 ? L"PLAY AS" : g_page == 8 ? L"DEV TOOLS" : g_page == 9 ? L"ACHIEVEMENTS" : L"MODELS");
 
         if (g_page == 0) {
             float y = 74;
@@ -545,10 +561,26 @@ void Draw(Surface& s) {
                 bool sel = i == g_row[8];
                 if (sel) Highlight(g, 10, y, width - 20, 34);
                 Text(g, kDev[i], sel ? bold : item, kWhite, 22, y + 6, width - 100);
+                if (i == ACHIEVE) Text(g, L"\x203A", bold, kGrey, width - 70, y + 7, 46, true);
                 if (i == INFO) Switch(g, width - 60, y + 7, game::Info());
                 if (i == REMEMBER) Switch(g, width - 60, y + 7, g_remember);
             }
             Text(g, L"Dev tools for trying things out", small_, kGrey, 18, 552, width - 30);
+        } else if (g_page == 9) {
+            SolidBrush box(Color(255, 150, 24, 32));
+            g.FillRectangle(&box, 12.0f, 78.0f, width - 24, 168.0f);
+            Text(g, L"WARNING: YOU CAN BE BANNED", bold, kWhite, 24, 88, width - 40);
+            const wchar_t* const lines[] = {L"PlayStation trophies from a trainer", L"break Sony's rules. They can ban your", L"PSN account and the games on it.",
+                                            L"Trophies can't be removed again.", L"Only want Steam? Sign out of PSN."};
+            for (int i = 0; i < 5; ++i) Text(g, lines[i], item, kWhite, 24, 118.0f + i * 24, width - 40);
+            const wchar_t* const choices[] = {L"Steam only", L"PlayStation only", L"Both"};
+            for (int i = 0; i < 3; ++i) {
+                float y = 264.0f + i * 40;
+                bool sel = i == g_row[9];
+                if (sel) Highlight(g, 10, y, width - 20, 34);
+                Text(g, choices[i], sel ? bold : item, kWhite, 22, y + 6, width - 100);
+            }
+            Text(g, L"Unlocks every one. Pick twice to confirm", small_, kGrey, 18, 552, width - 30);
         } else if (g_page == 3) {
             auto models = game::NearbyModels();
             int enemies = 0, people = 0;

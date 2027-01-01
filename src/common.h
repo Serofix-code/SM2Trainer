@@ -54,6 +54,7 @@ namespace game {
     bool Info();
     std::wstring InfoText();
     void WeakenNearby();               // one hit from going down
+    void UnlockAchievements(int where); // 1 Steam, 2 PlayStation, 3 both
     const int WORLD_TIME = 6;          // parts before this one are places, this one is the sky
     void ChangeWorld(int part, int step);
     int WorldChoice(int part);         // 0 is left to the game

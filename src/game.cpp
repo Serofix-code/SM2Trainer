@@ -851,6 +851,128 @@ void Info(uint8_t* hero) {
     g_infoText = text;
 }
 
+// ---- achievements and trophies -----------------------------------------------
+// Steam is asked through the library the game has already loaded. PlayStation trophies go
+// through the game's own trophy system. Both use the names Steam lists.
+
+std::atomic<int> g_achieve{0};                  // 1 Steam, 2 PlayStation
+
+using UnlockTrophyFn = bool (*)(void*, void*, const char*, int, int);
+UnlockTrophyFn UnlockTrophy;
+uint8_t* g_trophies;                            // the game's trophy system
+
+struct SteamStats {
+    void* self = nullptr;
+    uint32_t (*count)(void*);
+    const char* (*name)(void*, uint32_t);
+    bool (*get)(void*, const char*, bool*);
+    bool (*set)(void*, const char*);
+    bool (*store)(void*);
+};
+
+bool OpenSteam(SteamStats& s) {
+    HMODULE steam = GetModuleHandleW(L"steam_api64.dll");
+    if (!steam) return false;
+    void* (*stats)() = nullptr;
+    const char* const versions[] = {"SteamAPI_SteamUserStats_v013", "SteamAPI_SteamUserStats_v012", "SteamAPI_SteamUserStats_v011"};
+    for (const char* v : versions)
+        if (!stats) stats = (void* (*)())GetProcAddress(steam, v);
+    s.count = (uint32_t (*)(void*))GetProcAddress(steam, "SteamAPI_ISteamUserStats_GetNumAchievements");
+    s.name = (const char* (*)(void*, uint32_t))GetProcAddress(steam, "SteamAPI_ISteamUserStats_GetAchievementName");
+    s.get = (bool (*)(void*, const char*, bool*))GetProcAddress(steam, "SteamAPI_ISteamUserStats_GetAchievement");
+    s.set = (bool (*)(void*, const char*))GetProcAddress(steam, "SteamAPI_ISteamUserStats_SetAchievement");
+    s.store = (bool (*)(void*))GetProcAddress(steam, "SteamAPI_ISteamUserStats_StoreStats");
+    if (!stats || !s.count || !s.name || !s.get || !s.set || !s.store) return false;
+    s.self = stats();
+    return s.self != nullptr;
+}
+
+// the trophy system is the one object in the game that starts with this table
+void FindTrophies(uint8_t* unlock) {
+    if (!unlock) return;
+    uint8_t* base = (uint8_t*)GetModuleHandleW(nullptr);
+    auto nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+    IMAGE_SECTION_HEADER* section = IMAGE_FIRST_SECTION(nt);
+    uint8_t* table = nullptr;
+    for (const char* wanted : {".rdata", ".data"}) {
+        for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+            if (strncmp((const char*)section[i].Name, wanted, 8)) continue;
+            uint8_t** p = (uint8_t**)(base + section[i].VirtualAddress);
+            uint8_t** end = p + section[i].Misc.VirtualSize / 8;
+            uint8_t* value = table ? table : unlock;
+            for (; p < end; ++p) {
+                if (*p != value) continue;
+                if (!table) table = (uint8_t*)p - 0x40;
+                else g_trophies = (uint8_t*)p;
+                break;
+            }
+        }
+        if (!table) return;
+    }
+    UnlockTrophy = (UnlockTrophyFn)unlock;
+}
+
+void* TrophyUser() {
+    __try {
+        if (!g_trophies || !g_trophies[0x10]) return nullptr;
+        for (int i = 0; i < 4; ++i)
+            if (void* user = *(void**)(g_trophies + 0x30 + i * 0x10)) return user;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return nullptr;
+}
+
+bool GiveTrophy(void* user, const char* name) {
+    __try {
+        // far past any trophy's target, so the counted ones are done too
+        return UnlockTrophy(g_trophies, user, name, 10000, 10000);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Log("trophy %s failed with %08x", name, GetExceptionCode());
+    }
+    return false;
+}
+
+void Achievements() {
+    int where = g_achieve.exchange(0);
+    if (!where) return;
+    SteamStats steam;
+    if (!OpenSteam(steam)) {
+        menu::Toast("Couldn't reach Steam");
+        return;
+    }
+    void* user = nullptr;
+    if (where & 2) {
+        user = TrophyUser();
+        if (!user || !UnlockTrophy) {
+            Log("trophies: system %p user %p", (void*)g_trophies, user);
+            menu::Toast("PlayStation isn't signed in, nothing was unlocked");
+            return;
+        }
+    }
+    uint32_t total = steam.count(steam.self), added = 0, sent = 0, failed = 0;
+    for (uint32_t i = 0; i < total; ++i) {
+        const char* id = steam.name(steam.self, i);
+        if (!id || !*id) continue;
+        if (where & 2) {
+            if (GiveTrophy(user, id)) ++sent;
+            else ++failed;
+            Log("trophy %s sent", id);
+        }
+        bool done = false;
+        if ((where & 1) && !(steam.get(steam.self, id, &done) && done)) {
+            if (steam.set(steam.self, id)) ++added;
+            else ++failed;
+        }
+    }
+    bool stored = !added || steam.store(steam.self);
+    Log("achievements: where %d, %u listed, %u Steam, %u PlayStation, %u failed, stored %d", where, total, added, sent, failed, stored);
+    std::string text;
+    if (where & 1) text = std::to_string(added) + " Steam unlocked";
+    if (where & 2) text += (text.empty() ? "" : ", ") + std::to_string(sent) + " trophies sent";
+    if (!total || !stored || failed) text += ". Some failed, see trainer.log";
+    menu::Toast(text);
+}
+
 void Spots(uint8_t* hero) {
     float* p = Position(hero);
     if (!p) return;
@@ -992,6 +1114,7 @@ void TickBody() {
     Characters(hero);
     World();
     Info(hero);
+    Achievements();
     Cooldowns(hero);
     GadgetAmmo(handle);
     Camouflage(hero);
@@ -1051,6 +1174,9 @@ bool Init() {
     SetLighting = (void (*)(void*, int, bool, bool))Find("48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 41 0F B6 D9 41 0F B6 F8 8B F2 E8");
     CurrentLighting = (int (*)(void*))Find("48 83 EC 28 E8 ?? ?? ?? ?? 0F BE 80 50 63 00 00");
     Log("world sigs %p %p %p %p %p", (void*)SetWorldState, (void*)ClearWorldState, g_objectives, (void*)SetLighting, (void*)CurrentLighting);
+    uint8_t* trophy = Find("48 89 5C 24 10 48 89 6C 24 18 56 57 41 54 41 56 41 57 48 81 EC 90 01 00 00 45 8B F9 49 8B E8 4C 8B F2 48 8B F9 BA 20 83 B8 ED");
+    FindTrophies(trophy);
+    Log("trophy sig %p system %p", (void*)trophy, (void*)g_trophies);
     Log("sigs %p %p %p %p %p", getActor, heroStore, ammo, invuln, addInv);
     if (!getActor || !heroStore || !ammo || !invuln || !addInv) return false;
 
@@ -1128,6 +1254,7 @@ std::wstring InfoText() {
     return g_infoText;
 }
 void WeakenNearby() { g_weaken = true; }
+void UnlockAchievements(int where) { g_achieve = where; }
 int WorldChoice(int part) { return g_worldWanted[part]; }
 void ChangeWorld(int part, int step) {
     int count = (part == WORLD_TIME ? kLightings : kParts[part].count) + 1;

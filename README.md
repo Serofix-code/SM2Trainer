@@ -4,6 +4,12 @@ A trainer and dev test menu for Marvel's Spider-Man 2 on PC. Single player only.
 
 It's a beta, so stuff can break or crash your game. Back up your saves first. They're in `Documents\Marvel's Spider-Man 2`.
 
+## WARNING: trophies can get you banned
+
+The trainer can unlock achievements on Steam and trophies on PlayStation. **Unlocking PlayStation trophies this way breaks Sony's rules and your PSN account can be banned, together with the games you bought on it.** Trophies can't be removed again. Use it at your own risk.
+
+If you only want Steam, sign out of PSN in the game first.
+
 ## Install
 
 1. Download the zip from the Releases page.
@@ -36,6 +42,7 @@ Your antivirus might complain, because a trainer has to load itself into the gam
 * Tech parts, tokens, skill points and XP
 * Play as other characters, Venom rampage, model changer
 * World states and time of day
+* Unlock all achievements on Steam, PlayStation or both, see the warning above (under Dev tools)
 
 Things you unlock or add are saved with your game.
 
