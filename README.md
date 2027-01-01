@@ -36,7 +36,6 @@ Your antivirus might complain, because a trainer has to load itself into the gam
 * Tech parts, tokens, skill points and XP
 * Play as other characters, Venom rampage, model changer
 * World states and time of day
-* Spawn people (new and not much tested yet)
 
 Things you unlock or add are saved with your game.
 

@@ -851,144 +851,6 @@ void Info(uint8_t* hero) {
     g_infoText = text;
 }
 
-// ---- spawning ----------------------------------------------------------------
-// The same steps the traffic system takes to put a new vehicle in the city, used on the
-// templates of whoever has been near you.
-
-void* g_assets;
-uint8_t* (*FindAsset)(void*, uint64_t);
-void (*DescribeAsset)(uint8_t*, void*);
-void* g_world;
-void (*CreateActor)(void*, uint32_t*, void*);
-uint8_t* (*ResolveHandle)(uint32_t*);
-uint32_t (*Random32)();
-void (*SetActorId)(uint8_t*, uint64_t);
-void (*LoadActor)(uint8_t*);
-void (*ActivateActor)(uint8_t*);
-void (*DestroyActor)(uint8_t*);
-
-std::vector<game::Person> g_people;             // guarded by g_lock
-std::atomic<bool> g_scanPeople{false}, g_removeSpawned{false};
-std::atomic<uint64_t> g_spawnWanted{0};
-
-bool CanSpawn() { return DestroyActor != nullptr; }
-
-// "characters\enemy\enm_symbiote_rusher\x.model" becomes "Symbiote rusher"
-bool PersonName(const uint8_t* asset, wchar_t* out, int size) {
-    __try {
-        const char* path = *(const char* const*)(asset + 0x38);
-        if (!path) return false;
-        const char* start = path;
-        const char* end = nullptr;
-        for (const char* p = path; *p; ++p) {
-            if (p - path > 250) return false;
-            if (*p == '\\' || *p == '/') { start = p + 1; end = nullptr; }
-            if (*p == '.') end = p;
-        }
-        if (!end) end = start + strlen(start);
-        if (!strncmp(start, "enm_", 4) || !strncmp(start, "civ_", 4) || !strncmp(start, "amb_", 4)) start += 4;
-        int n = 0;
-        for (const char* p = start; p < end && n < size - 1; ++p) out[n++] = *p == '_' ? L' ' : (wchar_t)(uint8_t)*p;
-        out[n] = 0;
-        if (n) out[0] = towupper(out[0]);
-        return n > 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-    return false;
-}
-
-bool IsPerson(uint8_t* actor, bool& enemy) {
-    __try {
-        if (!*(uint8_t**)actor || !*(uint8_t**)(actor + 0x30) || *(uint16_t*)(actor + 0x70) > 600) return false;
-        bool person = false, hero = false, foe = false;
-        EachComponent(actor, [&](uint8_t* info, uint8_t*) {
-            const char* n = ComponentName(info);
-            if (!n) return;
-            size_t len = strlen(n);
-            if ((len > 3 && !strcmp(n + len - 3, "Bot")) || !strcmp(n, "SimpleCritter")) person = true;
-            if (!strcmp(n, "BotHealth")) foe = true;
-            if (!strcmp(n, "HeroLocal")) hero = true;
-        });
-        enemy = foe;
-        return person && !hero;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-    return false;
-}
-
-// adds whoever is around to the list, which keeps everyone seen since the game started
-void CollectPeople() {
-    uint8_t* table = *g_actorTable;
-    uint32_t count = *g_actorCount;
-    std::lock_guard<std::mutex> g(g_lock);
-    for (uint32_t i = 0; i < count; ++i) {
-        uint8_t* actor = table + (size_t)i * 0xC0;
-        bool enemy = false;
-        if (!IsPerson(actor, enemy)) continue;
-        uint8_t* asset = *(uint8_t**)(actor + 0x30);
-        uint64_t id = *(uint64_t*)(asset + 8);
-        bool known = false;
-        for (auto& p : g_people)
-            if (p.id == id) { known = true; p.enemy = p.enemy || enemy; }
-        wchar_t name[64];
-        if (!known && PersonName(asset, name, 64)) g_people.push_back({id, name, enemy});
-    }
-    std::stable_sort(g_people.begin(), g_people.end(), [](const game::Person& a, const game::Person& b) {
-        return a.enemy != b.enemy ? a.enemy : a.name < b.name;
-    });
-}
-
-uint8_t* Create(uint64_t id, const float* at) {
-    __try {
-        uint8_t* asset = FindAsset(g_assets, id);
-        if (!asset || *(uint64_t*)(asset + 8) != id) return nullptr;      // not in memory any more
-        uint64_t desc[5] = {};
-        DescribeAsset(asset, desc);
-        uint32_t handle = 0;
-        CreateActor(g_world, &handle, desc);
-        uint8_t* actor = ResolveHandle(&handle);
-        if (!actor) return nullptr;
-        *(uint32_t*)(actor + 0x10) &= ~8u;
-        uint64_t low = Random32(), high = Random32();
-        SetActorId(actor, high << 32 | low);
-        LoadActor(actor);
-        float* p = Position(actor);
-        if (!p) { DestroyActor(actor); return nullptr; }
-        memcpy(p, at, 12);
-        ActivateActor(actor);
-        return actor;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        Log("spawn failed with %08x", GetExceptionCode());
-    }
-    return nullptr;
-}
-
-void Spawns(uint8_t* hero) {
-    static std::vector<std::pair<uint8_t*, uint16_t>> made;
-    if (g_scanPeople.exchange(false)) CollectPeople();
-    if (g_removeSpawned.exchange(false)) {
-        int gone = 0;
-        for (auto& m : made)
-            if (*(uint16_t*)(m.first + 8) == m.second) { DestroyActor(m.first); ++gone; }
-        made.clear();
-        menu::Toast(gone ? "Removed " + std::to_string(gone) : std::string("Nothing of yours is left"));
-    }
-    uint64_t id = g_spawnWanted.exchange(0);
-    float* me = Position(hero);
-    if (!id || !CanSpawn() || !me) return;
-    // a few steps ahead of where the hero faces
-    const float* forward = (const float*)(*(uint8_t**)hero + 0x20);
-    float x = forward[0], z = forward[2], length = sqrtf(x * x + z * z);
-    if (!(length > 0.1f)) { x = 1; z = 0; length = 1; }
-    float away = 5.0f + (float)(made.size() % 4);
-    float at[3] = {me[0] + x / length * away, me[1] + 0.5f, me[2] + z / length * away};
-    Log("spawning %llx at %.0f %.0f %.0f", (unsigned long long)id, at[0], at[1], at[2]);
-    uint8_t* actor = Create(id, at);
-    Log("spawned %p", (void*)actor);
-    if (!actor) { menu::Toast("Couldn't spawn that here. Find one nearby first"); return; }
-    made.push_back({actor, *(uint16_t*)(actor + 8)});
-}
-
 void Spots(uint8_t* hero) {
     float* p = Position(hero);
     if (!p) return;
@@ -1130,7 +992,6 @@ void TickBody() {
     Characters(hero);
     World();
     Info(hero);
-    Spawns(hero);
     Cooldowns(hero);
     GadgetAmmo(handle);
     Camouflage(hero);
@@ -1190,22 +1051,6 @@ bool Init() {
     SetLighting = (void (*)(void*, int, bool, bool))Find("48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 41 0F B6 D9 41 0F B6 F8 8B F2 E8");
     CurrentLighting = (int (*)(void*))Find("48 83 EC 28 E8 ?? ?? ?? ?? 0F BE 80 50 63 00 00");
     Log("world sigs %p %p %p %p %p", (void*)SetWorldState, (void*)ClearWorldState, g_objectives, (void*)SetLighting, (void*)CurrentLighting);
-    uint8_t* traffic = Find("40 57 48 83 EC 50 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? 48 8D 54 24 20 48 8B C8 E8");
-    if (traffic && traffic[0x39] == 0xE8 && traffic[0x43] == 0xE8 && traffic[0x5D] == 0xE8 && traffic[0x75] == 0xE8 &&
-        traffic[0x7D] == 0xE8 && traffic[0xD3] == 0xE8 && traffic[0xEC] == 0xE8) {
-        g_assets = Rel(traffic + 0x06, 7);
-        FindAsset = (uint8_t* (*)(void*, uint64_t))CallAt(traffic + 0x0D);
-        DescribeAsset = (void (*)(uint8_t*, void*))CallAt(traffic + 0x23);
-        g_world = Rel(traffic + 0x32, 7);
-        CreateActor = (void (*)(void*, uint32_t*, void*))CallAt(traffic + 0x39);
-        ResolveHandle = (uint8_t* (*)(uint32_t*))CallAt(traffic + 0x43);
-        Random32 = (uint32_t (*)())CallAt(traffic + 0x5D);
-        SetActorId = (void (*)(uint8_t*, uint64_t))CallAt(traffic + 0x75);
-        LoadActor = (void (*)(uint8_t*))CallAt(traffic + 0x7D);
-        DestroyActor = (void (*)(uint8_t*))CallAt(traffic + 0xD3);
-        ActivateActor = (void (*)(uint8_t*))CallAt(traffic + 0xEC);
-    }
-    Log("spawn sig %p", (void*)traffic);
     Log("sigs %p %p %p %p %p", getActor, heroStore, ammo, invuln, addInv);
     if (!getActor || !heroStore || !ammo || !invuln || !addInv) return false;
 
@@ -1283,13 +1128,6 @@ std::wstring InfoText() {
     return g_infoText;
 }
 void WeakenNearby() { g_weaken = true; }
-void ScanPeople() { g_scanPeople = true; }
-std::vector<Person> People() {
-    std::lock_guard<std::mutex> g(g_lock);
-    return g_people;
-}
-void Spawn(uint64_t id) { g_spawnWanted = id; }
-void RemoveSpawned() { g_removeSpawned = CanSpawn(); }
 int WorldChoice(int part) { return g_worldWanted[part]; }
 void ChangeWorld(int part, int step) {
     int count = (part == WORLD_TIME ? kLightings : kParts[part].count) + 1;

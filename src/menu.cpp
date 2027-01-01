@@ -15,8 +15,8 @@ enum Key { K_NONE, K_TOGGLE, K_UP, K_DOWN, K_LEFT, K_RIGHT, K_OK, K_BACK };
 HMODULE g_self;
 HWND g_game, g_window;
 bool g_open = false;
-int g_page = 0;            // 0 main, 1 suits, 2 resources, 3 models, 4 powers, 5 extras, 6 world, 7 characters, 8 dev tools, 9 spawn
-int g_row[10] = {};
+int g_page = 0;            // 0 main, 1 suits, 2 resources, 3 models, 4 powers, 5 extras, 6 world, 7 characters, 8 dev tools
+int g_row[9] = {};
 
 enum Id { GOD, WEBS, ONEHIT, EXTRAS, FLY, FREE, TP_WAY, TP_GOAL, SAVE, GOTO, SUITS, RESOURCES, MODELS, POWERS, WORLD, CHARACTERS, DEV };
 struct Entry { Id id; const wchar_t* label; const wchar_t* section; };
@@ -61,8 +61,8 @@ const wchar_t* const kWorld[] = {L"City", L"Harlem", L"Symbiote nests", L"Sandma
                                  L"Broken places", L"Time of day", L"Put the world back"};
 const int kWorldRows = game::WORLD_TIME + 2;
 
-enum Dev { SPAWN, INFO, SPOT_SAVE, SPOT_GO, WEAKEN, REMEMBER, DEV_ROWS };
-const wchar_t* const kDev[] = {L"Spawn people", L"Show info on screen", L"Save this spot", L"Go to saved spot",
+enum Dev { INFO, SPOT_SAVE, SPOT_GO, WEAKEN, REMEMBER, DEV_ROWS };
+const wchar_t* const kDev[] = {L"Show info on screen", L"Save this spot", L"Go to saved spot",
                                L"Weaken nearby enemies", L"Remember my toggles"};
 
 // toggles that can come back the next time the game starts
@@ -180,11 +180,10 @@ void Act(Key k) {
         return;
     }
     if (!g_open) return;
-    int rows = g_page == 0 ? kMainRows : g_page == 1 ? SuitRows() : g_page == 2 ? kResourceRows : g_page == 4 ? kPowerRows : g_page == 5 ? (int)EXTRA_ROWS : g_page == 6 ? kWorldRows : g_page == 7 ? game::CharacterCount() : g_page == 8 ? (int)DEV_ROWS : g_page == 9 ? (int)game::People().size() + 1 : ModelRows();
+    int rows = g_page == 0 ? kMainRows : g_page == 1 ? SuitRows() : g_page == 2 ? kResourceRows : g_page == 4 ? kPowerRows : g_page == 5 ? (int)EXTRA_ROWS : g_page == 6 ? kWorldRows : g_page == 7 ? game::CharacterCount() : g_page == 8 ? (int)DEV_ROWS : ModelRows();
     int& row = g_row[g_page];
     if (k == K_BACK) {
-        if (g_page == 9) g_page = 8;
-        else if (g_page != 0) g_page = 0;
+        if (g_page != 0) g_page = 0;
         else { g_open = false; input::Block(false); }
         g_confirmAll = false;
         return;
@@ -192,7 +191,7 @@ void Act(Key k) {
     if (!rows) return;
     if (k == K_UP) { row = (row + rows - 1) % rows; g_confirmAll = false; }
     if (k == K_DOWN) { row = (row + 1) % rows; g_confirmAll = false; }
-    if ((g_page == 1 || g_page == 7 || g_page == 9) && (k == K_LEFT || k == K_RIGHT)) {
+    if ((g_page == 1 || g_page == 7) && (k == K_LEFT || k == K_RIGHT)) {
         row += k == K_LEFT ? -10 : 10;
         row = row < 0 ? 0 : row >= rows ? rows - 1 : row;
         g_confirmAll = false;
@@ -264,7 +263,6 @@ void Act(Key k) {
     }
     if (g_page == 8) {
         switch (row) {
-            case SPAWN: g_page = 9; g_row[9] = 0; game::ScanPeople(); return;
             case INFO: game::SetInfo(!game::Info()); break;
             case SPOT_SAVE: game::SaveSpot(); break;
             case SPOT_GO: game::GoToSpot(); break;
@@ -272,12 +270,6 @@ void Act(Key k) {
             case REMEMBER: g_remember = !g_remember; break;
         }
         SaveSettings();
-        return;
-    }
-    if (g_page == 9) {
-        auto people = game::People();
-        if (row == 0) game::RemoveSpawned();
-        else if (row <= (int)people.size()) game::Spawn(people[row - 1].id);
         return;
     }
     if (g_page == 6) {
@@ -475,7 +467,7 @@ void Draw(Surface& s) {
 
     if (g_open) {
         float width = g_page == 1 ? 640.0f : 340.0f;
-        Panel(g, width, g_page == 0 ? L"TRAINER" : g_page == 1 ? L"SUITS" : g_page == 2 ? L"RESOURCES" : g_page == 4 ? L"POWERS" : g_page == 5 ? L"EXTRAS" : g_page == 6 ? L"WORLD" : g_page == 7 ? L"PLAY AS" : g_page == 8 ? L"DEV TOOLS" : g_page == 9 ? L"SPAWN" : L"MODELS");
+        Panel(g, width, g_page == 0 ? L"TRAINER" : g_page == 1 ? L"SUITS" : g_page == 2 ? L"RESOURCES" : g_page == 4 ? L"POWERS" : g_page == 5 ? L"EXTRAS" : g_page == 6 ? L"WORLD" : g_page == 7 ? L"PLAY AS" : g_page == 8 ? L"DEV TOOLS" : L"MODELS");
 
         if (g_page == 0) {
             float y = 74;
@@ -553,31 +545,10 @@ void Draw(Surface& s) {
                 bool sel = i == g_row[8];
                 if (sel) Highlight(g, 10, y, width - 20, 34);
                 Text(g, kDev[i], sel ? bold : item, kWhite, 22, y + 6, width - 100);
-                if (i == SPAWN) Text(g, L"\x203A", bold, kGrey, width - 70, y + 7, 46, true);
                 if (i == INFO) Switch(g, width - 60, y + 7, game::Info());
                 if (i == REMEMBER) Switch(g, width - 60, y + 7, g_remember);
             }
             Text(g, L"Dev tools for trying things out", small_, kGrey, 18, 552, width - 30);
-        } else if (g_page == 9) {
-            auto people = game::People();
-            const int visible = 15;
-            int row = g_row[9], rows = (int)people.size() + 1;
-            int first = row - visible / 2;
-            if (first > rows - visible) first = rows - visible;
-            if (first < 0) first = 0;
-            for (int i = first; i < rows && i < first + visible; ++i) {
-                float y = 76.0f + (i - first) * 31;
-                bool sel = i == row;
-                if (sel) Highlight(g, 10, y, width - 20, 29);
-                if (i == 0) {
-                    Text(g, L"Remove what I spawned", bold, kWhite, 22, y + 4, width - 40);
-                    continue;
-                }
-                Text(g, people[i - 1].name, sel ? bold : item, kWhite, 22, y + 4, width - 110);
-                Text(g, people[i - 1].enemy ? L"ENEMY" : L"OTHER", label, sel ? kWhite : kDim, width - 80, y + 8, 58, true);
-            }
-            Text(g, people.empty() ? L"Stand near people, then open this again" : L"Anyone you have been near is listed",
-                 small_, kGrey, 18, 552, width - 30);
         } else if (g_page == 3) {
             auto models = game::NearbyModels();
             int enemies = 0, people = 0;

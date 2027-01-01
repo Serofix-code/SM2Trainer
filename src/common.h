@@ -54,11 +54,6 @@ namespace game {
     bool Info();
     std::wstring InfoText();
     void WeakenNearby();               // one hit from going down
-    struct Person { uint64_t id; std::wstring name; bool enemy; };
-    void ScanPeople();
-    std::vector<Person> People();      // who can be spawned
-    void Spawn(uint64_t id);
-    void RemoveSpawned();
     const int WORLD_TIME = 6;          // parts before this one are places, this one is the sky
     void ChangeWorld(int part, int step);
     int WorldChoice(int part);         // 0 is left to the game
